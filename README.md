@@ -141,6 +141,44 @@ If you're running qBit in a Docker container or network namespace, this project 
 
 ---
 
+## When to use something else
+
+proton-autosw lives at a specific point in the design space: **qBittorrent runs directly on the host, isolation is enforced by iptables + UID-based policy routing, the rest of your stack (Sonarr, Radarr, etc.) talks to qBit over `localhost`**. If that doesn't match your constraints, one of these is probably a better fit.
+
+### Network namespace + `wg-quick` inside it
+
+Create a dedicated network namespace, move `proton0` into it, and run qBittorrent inside the namespace (`systemd-run --property=PrivateNetwork=... ip netns exec ...` or a custom unit that does `NetworkNamespacePath=`). The namespace has no route to the outside world except `proton0`, so **leaks are impossible by construction** — the entire ~500 lines of reconcile / hot-swap / drift-healing logic in proton-autosw becomes unnecessary because there are no iptables rules to drift.
+
+**Use this if:** you want the strongest possible isolation guarantee, you're comfortable with `ip netns`, and you're willing to set up a `veth` bridge or a socat proxy so that non-containerized services on the host (Sonarr, Radarr, etc.) can still reach qBit's WebUI at `localhost:8090`.
+
+**Skip this if:** the WebUI-bridge work sounds worse than the drift-healing we built, or you have many host services that need to reach qBit and would all need bridge routes.
+
+### [gluetun](https://github.com/qdm12/gluetun) in Docker
+
+`qmcgaw/gluetun` is a VPN client container that handles Proton VPN natively — WireGuard, server selection, NAT-PMP, kill-switch, health checks, all of it. You run qBittorrent in a second container with `network_mode: "service:gluetun"`, which shares gluetun's network namespace. Same leak-proof-by-construction property as rolling your own netns, but upstream handles everything.
+
+**Use this if:** you're already running Docker on the host, you're happy to hand off VPN logic to a maintained upstream, and you'd rather not think about autosw's ever again. This is the answer for most people starting a fresh media box in 2026.
+
+**Skip this if:** you're not otherwise running containers and don't want to adopt Docker just for the VPN, or you have tuning requirements (specific throughput thresholds, server rotation policies, cooldowns) that don't map cleanly onto gluetun's simpler model.
+
+### Proton VPN's official Linux client
+
+Their desktop client has a built-in kill switch and server switching.
+
+**Skip this if:** you want a scoped kill switch that only affects one user. Proton's kill switch is all-or-nothing — it blocks every non-VPN path on the entire host, which defeats the whole point if you want the rest of your system on normal internet.
+
+### When proton-autosw *is* the right answer
+
+- Host-integrated media stack: qBit on the host, Sonarr/Radarr/Lidarr/Prowlarr/Cleanuparr/autobrr/qbit-manage/Jellystat/etc. all talking to `localhost:8090`. You'd rather not bridge a namespace or adopt Docker just for VPN isolation.
+- You want kernel-observable state (`iptables -S`, `ip rule show`, `journalctl -t proton-autosw`) rather than container-opaque state. Everything the system does is inspectable with standard Linux tools.
+- You have a second WireGuard tunnel (e.g. to your own VPS for reverse proxying) that qBit legitimately needs to reach. proton-autosw's `VPS_ENDPOINT_IP` preserves the side-channel rule during reconcile; gluetun has no model for "this UID is in the VPN kill switch but should also be allowed through a second tunnel".
+- You want fine-grained switching policy (throughput threshold, minimum improvement factor, cooldown with exponential backoff, blacklist on post-switch throughput failure) rather than gluetun's simpler "health check + periodic rotation" model.
+- You want a self-contained ~800 lines of bash you can audit in one sitting, rather than depending on a 10k-LOC Go binary with its own release cadence.
+
+See [`docs/kill-switch.md`](docs/kill-switch.md) for the deep dive into why the UID-based approach was the only workable fit for the host-integrated stack, and what specifically goes wrong when you try to build this naively.
+
+---
+
 ## Security
 
 - All secrets (`QB_PASS`, `WG_PRIVATE_KEY`) live in `/etc/proton-autosw/config.env` and `/etc/wireguard/proton0.conf`. Neither is checked into git. `.gitignore` excludes `config.env` and any `proton*.conf` except `.example`.
