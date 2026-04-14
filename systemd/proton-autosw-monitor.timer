@@ -1,0 +1,9 @@
+[Unit]
+Description=Proton VPN Auto-Switch: Monitor throughput every 5min
+
+[Timer]
+OnActiveSec=120
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

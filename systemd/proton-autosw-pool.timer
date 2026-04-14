@@ -1,0 +1,10 @@
+[Unit]
+Description=Proton VPN Auto-Switch: Refresh server pool every 6h
+
+[Timer]
+OnActiveSec=30
+OnUnitActiveSec=6h
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

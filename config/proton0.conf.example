@@ -1,0 +1,96 @@
+# WireGuard config for a Proton VPN tunnel with a UID-based kill switch.
+#
+# Install path: /etc/wireguard/proton0.conf
+# Start/stop with: systemctl {enable,start,stop,restart} wg-quick@proton0
+#
+# This is the CENTRAL piece of the proton-autosw setup. The kill switch works
+# by policy-routing one specific system user (qbittorrent) through proton0 via
+# `ip rule ... uidrange`, and REJECTing all other traffic from that UID via
+# iptables OUTPUT. Every other user on the system keeps normal internet.
+#
+# How to use this template:
+#   1. Obtain a WireGuard config from your Proton VPN dashboard
+#      (Downloads → WireGuard → create a new device → download .conf)
+#   2. Copy the PrivateKey, PublicKey, and Endpoint values from it into the
+#      placeholders below.
+#   3. Replace every `QBIT_UID` token with the numeric UID of your qbittorrent
+#      system user (`id -u qbittorrent`). The install.sh helper does this
+#      automatically if you run it.
+#   4. Set Address = to the Client address from the Proton config (typically
+#      10.2.0.2/32 — but verify against your config).
+#   5. Copy to /etc/wireguard/proton0.conf, then `systemctl enable --now
+#      wg-quick@proton0`.
+#
+# See docs/kill-switch.md for the full design rationale.
+
+[Interface]
+# REQUIRED — from your Proton VPN WireGuard config
+PrivateKey = <YOUR_PROTON_PRIVATE_KEY>
+
+# Proton's inside-tunnel client address. Usually 10.2.0.2/32 — copy from your
+# Proton config if different.
+Address = 10.2.0.2/32
+
+# Keep routing entirely in a dedicated table (51821). wg-quick would otherwise
+# install a default route in the main table, which is NOT what we want — we
+# only want ONE user (qbittorrent) to see this tunnel.
+Table = off
+
+# --- Policy routing: only UID QBIT_UID goes through proton0 --------------------
+
+PostUp = ip route add default dev proton0 table 51821
+PostUp = ip rule add uidrange QBIT_UID-QBIT_UID lookup 51821 priority 32764
+PostUp = sysctl -q net.ipv4.conf.all.src_valid_mark=1
+
+# --- NAT for outbound tunnel traffic -----------------------------------------
+
+PostUp = iptables -t nat -A POSTROUTING -o proton0 -j MASQUERADE
+
+# --- Kill switch -------------------------------------------------------------
+#
+# Everything below is in the OUTPUT chain, filtering by UID owner. We ACCEPT
+# the specific paths qbittorrent is allowed to use, then REJECT anything else
+# from that UID. A healthy kill switch should look like this in `iptables -L`:
+#
+#   ACCEPT udp 0.0.0.0/0 -> <proton endpoint> owner UID match qbittorrent dpt:51820
+#   ACCEPT all 0.0.0.0/0 -> 0.0.0.0/0          out proton0 owner UID match qbittorrent
+#   ACCEPT all 0.0.0.0/0 -> 0.0.0.0/0          out lo      owner UID match qbittorrent
+#   REJECT all 0.0.0.0/0 -> 0.0.0.0/0                      owner UID match qbittorrent
+#
+# The Proton endpoint rule is the tricky one: when wireguard encrypts an
+# outbound packet, the outer UDP packet inherits the originating socket's
+# UID, so we need to explicitly allow UDP to the current Proton peer IP on
+# port 51820. Hot-swap updates this rule on every server switch.
+
+# Proton VPN endpoint (dynamic — read from /var/lib/proton-autosw/current.json)
+PostUp = EP=$(jq -r '.endpoint_ip // empty' /var/lib/proton-autosw/current.json 2>/dev/null); [ -n "$EP" ] && iptables -A OUTPUT -m owner --uid-owner qbittorrent -d $EP -p udp --dport 51820 -j ACCEPT
+
+# Tunnel egress and loopback
+PostUp = iptables -A OUTPUT -m owner --uid-owner qbittorrent -o proton0 -j ACCEPT
+PostUp = iptables -A OUTPUT -m owner --uid-owner qbittorrent -o lo -j ACCEPT
+
+# Everything else from UID qbittorrent is REJECTed. IPv6 gets the same
+# treatment — otherwise a dual-stack torrent client would leak v6 traffic
+# past the v4 kill switch.
+PostUp = iptables -A OUTPUT -m owner --uid-owner qbittorrent -j REJECT --reject-with icmp-port-unreachable
+PostUp = ip6tables -A OUTPUT -m owner --uid-owner qbittorrent -j REJECT --reject-with icmp6-port-unreachable
+
+# --- Teardown mirrors every PostUp rule --------------------------------------
+
+PostDown = ip route del default dev proton0 table 51821
+PostDown = ip rule del uidrange QBIT_UID-QBIT_UID lookup 51821 priority 32764
+PostDown = iptables -t nat -D POSTROUTING -o proton0 -j MASQUERADE
+PostDown = EP=$(jq -r '.endpoint_ip // empty' /var/lib/proton-autosw/current.json 2>/dev/null); [ -n "$EP" ] && iptables -D OUTPUT -m owner --uid-owner qbittorrent -d $EP -p udp --dport 51820 -j ACCEPT
+PostDown = iptables -D OUTPUT -m owner --uid-owner qbittorrent -o proton0 -j ACCEPT
+PostDown = iptables -D OUTPUT -m owner --uid-owner qbittorrent -o lo -j ACCEPT
+PostDown = iptables -D OUTPUT -m owner --uid-owner qbittorrent -j REJECT --reject-with icmp-port-unreachable
+PostDown = ip6tables -D OUTPUT -m owner --uid-owner qbittorrent -j REJECT --reject-with icmp6-port-unreachable
+
+[Peer]
+# Proton VPN server (managed by proton-autosw; do not edit manually —
+# hot-swap.sh rewrites PublicKey and Endpoint on every switch, and the
+# reconcile tick in switch-monitor.sh heals them if they drift).
+PublicKey = <YOUR_PROTON_PEER_PUBLIC_KEY>
+AllowedIPs = 0.0.0.0/0
+Endpoint = <PROTON_ENDPOINT_IP>:51820
+PersistentKeepalive = 25

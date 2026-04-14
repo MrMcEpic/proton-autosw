@@ -1,0 +1,9 @@
+[Unit]
+Description=Renew Proton VPN NAT-PMP port mapping every 45s
+
+[Timer]
+OnActiveSec=0
+OnUnitActiveSec=45
+
+[Install]
+WantedBy=timers.target

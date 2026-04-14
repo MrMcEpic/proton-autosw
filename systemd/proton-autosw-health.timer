@@ -1,0 +1,9 @@
+[Unit]
+Description=Proton VPN Auto-Switch: Rank server health every 10min
+
+[Timer]
+OnActiveSec=60
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target

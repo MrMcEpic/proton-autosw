@@ -1,0 +1,22 @@
+# Secrets — never commit the real deployed files
+config/config.env
+config/proton0.conf
+proton0.conf
+
+# Local state that install.sh would otherwise create beside the source tree
+var/
+state/
+
+# Backups from script edits
+*.bak
+*.bak.*
+*.orig
+*~
+
+# Editor swap files
+.*.swp
+.*.swo
+
+# OS metadata
+.DS_Store
+Thumbs.db

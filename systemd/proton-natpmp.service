@@ -1,0 +1,9 @@
+[Unit]
+Description=Renew Proton VPN NAT-PMP port mapping
+After=wg-quick@proton0.service
+Requires=wg-quick@proton0.service
+
+[Service]
+Type=oneshot
+User=qbittorrent
+ExecStart=/usr/local/bin/proton-natpmp-renew.sh

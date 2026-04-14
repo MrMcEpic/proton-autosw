@@ -1,0 +1,9 @@
+[Unit]
+Description=Proton VPN Auto-Switch: Rank server health
+After=network-online.target wg-quick@proton0.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/proton-autosw/health-ranker.sh
+TimeoutStartSec=600
