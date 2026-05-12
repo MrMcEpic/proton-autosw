@@ -85,7 +85,20 @@ iptables -A OUTPUT -m owner --uid-owner qbittorrent \
     -j REJECT --reject-with icmp-port-unreachable
 ```
 
-Plus the same pattern on `ip6tables` for IPv6, because a dual-stack torrent client will happily leak v6 traffic past a v4-only kill switch.
+The same pattern needs to be applied to `ip6tables` for IPv6, because a dual-stack torrent client will happily leak v6 traffic past a v4-only kill switch. In practice this means at minimum:
+
+```bash
+# Allow qBit to talk to itself on IPv6 loopback (otherwise the WebUI hangs
+# for any local client that connects via [::1] first — e.g. anything that
+# resolves `localhost` to ::1 before 127.0.0.1)
+ip6tables -A OUTPUT -m owner --uid-owner qbittorrent -o lo -j ACCEPT
+
+# Drop everything else from qBit's UID on IPv6
+ip6tables -A OUTPUT -m owner --uid-owner qbittorrent \
+    -j REJECT --reject-with icmp6-port-unreachable
+```
+
+The IPv6 lo-accept is not optional. qBit's WebUI socket is dual-stack, so without that rule its SYN-ACK on `[::1]` gets killed by the REJECT, and any client that picks IPv6 first hangs until its HTTP timeout — which is silent and hard to spot. The v4 chain does *not* cover this, because that rule's `OUTPUT` match is IPv4-only.
 
 Order matters. These are appended (`-A`) to the OUTPUT chain in the shown sequence, so the first matching rule wins: a UDP-to-proton-endpoint packet hits rule 1, an encrypted inner packet on proton0 hits rule 2, a lo packet hits rule 3, and everything else from UID 997 hits rule 4 (REJECT). The reconcile function in `common.sh` preserves this ordering when it heals drift.
 

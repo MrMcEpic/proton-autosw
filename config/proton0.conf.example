@@ -69,6 +69,13 @@ PostUp = EP=$(jq -r '.endpoint_ip // empty' /var/lib/proton-autosw/current.json 
 PostUp = iptables -A OUTPUT -m owner --uid-owner qbittorrent -o proton0 -j ACCEPT
 PostUp = iptables -A OUTPUT -m owner --uid-owner qbittorrent -o lo -j ACCEPT
 
+# IPv6 loopback must be permitted explicitly. qBit listens on a dual-stack
+# WebUI socket, so any local client that prefers IPv6 (e.g. `localhost`
+# resolving to ::1 before 127.0.0.1) hits ::1. Without this rule, qBit's
+# SYN-ACK on the [::1] half of the dual-stack socket is killed by the
+# REJECT below and the client hangs until its HTTP timeout fires.
+PostUp = ip6tables -A OUTPUT -m owner --uid-owner qbittorrent -o lo -j ACCEPT
+
 # Everything else from UID qbittorrent is REJECTed. IPv6 gets the same
 # treatment — otherwise a dual-stack torrent client would leak v6 traffic
 # past the v4 kill switch.
@@ -83,6 +90,7 @@ PostDown = iptables -t nat -D POSTROUTING -o proton0 -j MASQUERADE
 PostDown = EP=$(jq -r '.endpoint_ip // empty' /var/lib/proton-autosw/current.json 2>/dev/null); [ -n "$EP" ] && iptables -D OUTPUT -m owner --uid-owner qbittorrent -d $EP -p udp --dport 51820 -j ACCEPT
 PostDown = iptables -D OUTPUT -m owner --uid-owner qbittorrent -o proton0 -j ACCEPT
 PostDown = iptables -D OUTPUT -m owner --uid-owner qbittorrent -o lo -j ACCEPT
+PostDown = ip6tables -D OUTPUT -m owner --uid-owner qbittorrent -o lo -j ACCEPT
 PostDown = iptables -D OUTPUT -m owner --uid-owner qbittorrent -j REJECT --reject-with icmp-port-unreachable
 PostDown = ip6tables -D OUTPUT -m owner --uid-owner qbittorrent -j REJECT --reject-with icmp6-port-unreachable
 

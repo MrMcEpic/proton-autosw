@@ -2,6 +2,12 @@
 
 All notable changes to proton-autosw will go here. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- **IPv6 kill-switch loopback hole.** `config/proton0.conf.example` added an `ip6tables ... -j REJECT` rule for UID `qbittorrent` but no mirror of the IPv4 `-o lo -j ACCEPT` exception. qBit's WebUI socket is dual-stack, so any local client that resolved `localhost` to `::1` before `127.0.0.1` had its connection silently dropped — the SYN-ACK from qBit on `[::1]` was rejected by its own kill switch. Symptoms ranged from HTTP clients hanging until their timeout (100s+ for some .NET libraries) to slow startup (~90s) for libraries that retried IPv4 after a kernel-level TCP timeout. Example config and `docs/kill-switch.md` now spell out the required `ip6tables ... -o lo -j ACCEPT` rule.
+
 ## [0.1.0] — 2026-04-14
 
 Initial public release.
